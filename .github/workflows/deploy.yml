@@ -111,6 +111,9 @@ jobs:
             url=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN")
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
+          # One plain line, so tools can read the address from the log (gh run view --log)
+          echo "Deployed to $url"
+          echo "::notice title=Vercel $ENVIRONMENT::$url"
           {
             echo "### Vercel $ENVIRONMENT"
             echo
