@@ -1,0 +1,160 @@
+name: deploy (reusable)
+# Deploys to Vercel with the Vercel CLI (ADR-006): a preview for pull requests, production for main.
+# Called by any repository:
+#   on:
+#     pull_request:
+#     push:
+#       branches: [main]
+#   permissions:
+#     contents: read
+#     pull-requests: write
+#   jobs:
+#     deploy:
+#       uses: parksubeom/bumpist-ship/.github/workflows/deploy.yml@v0
+#       with:
+#         environment: ${{ github.event_name == 'push' && 'production' || 'preview' }}
+#       secrets:
+#         VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+#         VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+#         VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: preview or production
+        type: string
+        default: preview
+      node-version:
+        type: string
+        default: "22"
+      working-directory:
+        type: string
+        default: "."
+      vercel-version:
+        description: Vercel CLI version to install (npm range)
+        type: string
+        default: "69"
+    secrets:
+      VERCEL_TOKEN:
+        required: true
+      VERCEL_ORG_ID:
+        required: true
+      VERCEL_PROJECT_ID:
+        required: true
+    outputs:
+      url:
+        description: The deployment URL
+        value: ${{ jobs.deploy.outputs.url }}
+      report-artifact:
+        description: Name of the uploaded C5 fragment (previews only)
+        value: ${{ jobs.deploy.outputs.report-artifact }}
+
+jobs:
+  deploy:
+    # Pull requests from forks get no secrets, so they are skipped instead of failing.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    outputs:
+      url: ${{ steps.deploy.outputs.url }}
+      report-artifact: quality-deploy
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      ENVIRONMENT: ${{ inputs.environment }}
+      VERCEL_VERSION: ${{ inputs.vercel-version }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      VERCEL_TELEMETRY_DISABLED: "1"
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Check inputs and secrets
+        run: |
+          case "$ENVIRONMENT" in
+            preview|production) ;;
+            *) echo "::error::environment must be preview or production, got '$ENVIRONMENT'"; exit 1 ;;
+          esac
+          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is missing. Add it under Settings > Secrets and variables > Actions."
+              exit 1
+            fi
+          done
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: pnpm
+          cache-dependency-path: ${{ inputs.working-directory }}/pnpm-lock.yaml
+      - name: Install the Vercel CLI
+        run: npm install --global "vercel@$VERCEL_VERSION"
+      - name: Pull project settings and environment variables
+        run: vercel pull --yes --environment="$ENVIRONMENT" --token="$VERCEL_TOKEN"
+      - name: Build
+        run: |
+          if [ "$ENVIRONMENT" = production ]; then
+            vercel build --prod --token="$VERCEL_TOKEN"
+          else
+            vercel build --token="$VERCEL_TOKEN"
+          fi
+      - name: Deploy
+        id: deploy
+        run: |
+          if [ "$ENVIRONMENT" = production ]; then
+            url=$(vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN")
+          else
+            url=$(vercel deploy --prebuilt --token="$VERCEL_TOKEN")
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          # One plain line, so tools can read the address from the log (gh run view --log)
+          echo "Deployed to $url"
+          echo "::notice title=Vercel $ENVIRONMENT::$url"
+          {
+            echo "### Vercel $ENVIRONMENT"
+            echo
+            echo "$url"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Write C5 fragment
+        if: inputs.environment == 'preview'
+        env:
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          mkdir -p .bumpist
+          cat > .bumpist/quality-deploy.json <<JSON
+          {
+            "\$schema": "https://parksubeom.github.io/bumpist-ship/schemas/quality/v0.json",
+            "source": "deploy.yml",
+            "commit": "$SHA",
+            "previewUrl": "$URL",
+            "checks": []
+          }
+          JSON
+      - uses: actions/upload-artifact@v4
+        if: inputs.environment == 'preview'
+        with:
+          name: quality-deploy
+          path: ${{ inputs.working-directory }}/.bumpist/quality-deploy.json
+      - name: Comment the preview address on the pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          URL: ${{ steps.deploy.outputs.url }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          marker='<!-- bumpist-ship:deploy -->'
+          body="$marker
+          **미리보기**: $URL
+
+          커밋 \`${SHA::7}\` 기준이에요. 새 커밋을 올리면 이 댓글이 바뀌어요."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | tail -n 1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi

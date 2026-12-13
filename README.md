@@ -13,7 +13,7 @@
 저장소에 파일 하나만 넣으면, 코드가 올라올 때마다 같은 기준으로 자동 검사해요.
 
 > [!NOTE]
-> 지금은 v0이에요. 기본 자동 검사(`ci.yml`), 의존성 업데이트 공용 설정, 로컬 작업 공간 스크립트가 동작해요.
+> 지금은 v0이에요. 기본 자동 검사(`ci.yml`), Vercel 미리보기·운영 배포(`deploy.yml`), npm 패키지 배포(`publish.yml`), 의존성 업데이트 공용 설정, 로컬 작업 공간 스크립트가 동작해요.
 
 ## 왜 필요한가요
 
@@ -42,6 +42,66 @@ jobs:
 
 > [!IMPORTANT]
 > 지금은 pnpm을 쓰는 저장소만 지원해요. `pnpm-lock.yaml`이 있어야 해요.
+
+<details>
+<summary>PR마다 미리보기 주소 받기, main은 운영 배포 (Vercel)</summary>
+
+저장소에 `.github/workflows/deploy.yml`을 만들어요.
+
+```yaml
+name: deploy
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  deploy:
+    uses: parksubeom/bumpist-ship/.github/workflows/deploy.yml@v0
+    with:
+      environment: ${{ github.event_name == 'push' && 'production' || 'preview' }}
+    secrets:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+```
+
+필요한 비밀값 세 개는 이렇게 얻어요.
+
+1. 프로젝트 폴더에서 `npx vercel link`를 하면 `.vercel/project.json`에 `orgId`와 `projectId`가 생겨요. 각각 `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`로 넣어요.
+2. Vercel 계정 설정의 Tokens에서 토큰을 만들어 `VERCEL_TOKEN`으로 넣어요.
+3. Vercel이 GitHub에서 따로 배포하지 않게 `vercel.json`에 `{ "git": { "deploymentEnabled": false } }`를 적어요.
+
+PR을 올리면 미리보기 주소가 PR 댓글로 달리고, `quality-deploy` 보고서에 `previewUrl`로 남아요. main에 합치면 운영 주소로 배포돼요. 다른 사람의 포크에서 온 PR은 비밀값을 받을 수 없어서 건너뛰어요.
+
+</details>
+
+<details>
+<summary>npm 패키지 배포 (Changesets)</summary>
+
+`.github/workflows/release.yml`을 만들고, npm에서 배포할 수 있는 토큰을 `NPM_TOKEN` 비밀값으로 넣어요.
+
+```yaml
+name: release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+jobs:
+  publish:
+    uses: parksubeom/bumpist-ship/.github/workflows/publish.yml@v0
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+```
+
+main에 변경 기록(changeset)이 있으면 버전을 올리는 PR을 만들고, npm에 아직 없는 버전이 main에 있으면 provenance를 붙여 배포해요. 버전 PR을 만들려면 저장소 설정의 Actions에서 "Allow GitHub Actions to create and approve pull requests"를 켜야 해요.
+
+</details>
 
 <details>
 <summary>의존성 업데이트를 공용 설정으로 받기 (Renovate)</summary>
@@ -79,7 +139,7 @@ cd ~/code/bumpist && pnpm install
 2. 결과를 하나의 품질 보고서로 모아요.
 3. 모두 통과하면 합칠 수 있고, 실패하면 실패한 항목만 고치면 돼요.
 
-미리보기 배포는 v0.1, 화면·접근성·성능 검사는 v0.5에 들어오고, 그 결과도 같은 보고서에 합쳐져요.
+`deploy.yml`을 함께 붙이면 PR마다 미리보기 주소가 생기고, 그 주소도 같은 보고서에 담겨요. 화면·접근성·성능 검사는 v0.5에 들어와요.
 
 <details>
 <summary>같은 흐름을 그림으로 보기</summary>
@@ -91,7 +151,8 @@ flowchart LR
   report --> merge{"모두 통과?"}
   merge -- "예" --> ok(["합치기 가능"])
   merge -- "아니오" --> fix(["실패 항목만 고치기"])
-  ci -.-> deploy["미리보기 배포<br/>(v0.1)"]
+  pr --> deploy["미리보기 배포"]
+  deploy --> report
   deploy -.-> qa["화면 · 접근성 · 성능 검사<br/>(v0.5)"]
   qa -.-> report
 ```
@@ -118,9 +179,9 @@ flowchart LR
 
 | 시점 | 들어오는 것 |
 | --- | --- |
-| **지금 (v0)** | 기본 자동 검사, 품질 보고서 형식(C5), Renovate 공용 설정, 로컬 작업 공간 스크립트 |
-| v0.1 (2주차부터 6주차) | 데이터베이스 검사(다른 사용자의 데이터에 접근할 수 없는지 확인), Vercel 미리보기·운영 배포 |
-| v0.5 (7주차부터 12주차) | 미리보기 화면 자동 점검(동작·접근성·성능), AI 화면 품질 평가, AI 코드 리뷰, 패키지 배포, 운영 키트 |
+| **지금 (v0)** | 기본 자동 검사, 품질 보고서 형식(C5), Renovate 공용 설정, 로컬 작업 공간 스크립트, Vercel 미리보기·운영 배포, npm 패키지 배포 |
+| v0.1 (2주차부터 6주차) | 데이터베이스 검사(다른 사용자의 데이터에 접근할 수 없는지 확인) |
+| v0.5 (7주차부터 12주차) | 미리보기 화면 자동 점검(동작·접근성·성능), AI 화면 품질 평가, AI 코드 리뷰, 운영 키트 |
 
 </details>
 
