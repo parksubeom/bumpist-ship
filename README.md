@@ -1,31 +1,28 @@
 <h1 align="center"><img src="./assets/banner.svg" alt="bumpist-ship" width="100%"></h1>
 
 <p align="center">
-  <img alt="상태: v0" src="https://img.shields.io/badge/status-v0-4F46E5?style=flat-square">
-  <img alt="GitHub Actions 재사용 워크플로" src="https://img.shields.io/badge/GitHub%20Actions-reusable%20workflow-4F46E5?style=flat-square">
+  <img alt="최신 태그" src="https://img.shields.io/github/v/tag/parksubeom/bumpist-ship?style=flat-square&color=4F46E5&label=tag">
   <img alt="라이선스: MIT" src="https://img.shields.io/badge/license-MIT-555555?style=flat-square">
 </p>
 
-<p align="center">
-  <a href="#써-보기">써 보기</a> · <a href="#어떻게-동작하나요">동작 방식</a> · <a href="#버전-고르기">버전 고르기</a> · <a href="#bumpist-저장소">다른 저장소</a>
-</p>
+GitHub Actions에서 한 줄로 불러 쓰는 재사용 워크플로 세 개예요. 저장소마다 검사와 배포 설정을 복사하지 않고 여기 있는 것을 불러 쓰면, 고칠 때도 이곳 한 군데만 고치면 돼요.
 
-저장소에 파일 하나만 넣으면, 코드가 올라올 때마다 같은 기준으로 자동 검사해요.
+| 워크플로 | 하는 일 |
+| --- | --- |
+| `ci.yml` | 설치, 타입 검사, 린트, 테스트, 빌드, 스키마 검사를 돌리고 결과를 JSON 보고서로 남겨요 |
+| `deploy.yml` | PR마다 Vercel 미리보기, main은 운영으로 배포하고 주소를 PR 댓글로 남겨요 |
+| `publish.yml` | Changesets로 버전을 올리고, provenance를 붙여 npm에 배포해요 |
+
+그 밖에 Renovate 공용 설정과, Bumpist 저장소 다섯 개를 한 폴더에 받는 스크립트가 있어요.
 
 > [!NOTE]
-> 지금은 v0이에요. 기본 자동 검사(`ci.yml`), Vercel 미리보기·운영 배포(`deploy.yml`), npm 패키지 배포(`publish.yml`), 의존성 업데이트 공용 설정, 로컬 작업 공간 스크립트가 동작해요.
+> 최신 고정 태그는 v0.2.0이에요. `ci.yml`은 bumpist-design과 bumpist-agents의 PR 검사에, `publish.yml`은 bumpist-design의 npm 배포에 쓰고 있어요. `deploy.yml`은 아직 실제 프로젝트에 붙여 돌려 본 적이 없어요.
 
-## 왜 필요한가요
+세 워크플로 모두 pnpm을 쓰는 저장소용이에요. `pnpm-lock.yaml`이 있어야 해요.
 
-- 저장소마다 자동 검사 설정을 복사하다 보면 조금씩 다르게 굴러가요.
-- 검사를 고치려면 저장소 수만큼 고쳐야 해요.
-- 실패 이유가 긴 로그 속에 묻혀 있어요.
+## 검사 (ci.yml)
 
-bumpist-ship을 쓰면 모든 저장소가 여기 있는 검사 순서를 불러와요. 고칠 때는 이곳 한 군데만 고치면 되고, 결과는 기계가 읽는 보고서로도 남아서 AI가 무엇이 실패했는지 바로 알 수 있어요.
-
-## 써 보기
-
-저장소에 `.github/workflows/ci.yml`을 만들고 아래를 그대로 넣어요.
+저장소에 `.github/workflows/ci.yml`을 만들고 이렇게 적어요.
 
 ```yaml
 name: ci
@@ -35,16 +32,13 @@ jobs:
     uses: parksubeom/bumpist-ship/.github/workflows/ci.yml@v0
 ```
 
-다음에 코드를 올리면 PR 화면에 `ci / ci` 검사가 생겨요.
+다음 PR부터 `ci / ci` 검사가 붙어요.
 
-- `package.json`에 `typecheck`, `lint`, `test`, `build`, `check:schemas`가 있으면 실행하고, 없으면 건너뛰어요. 처음부터 다 갖추지 않아도 붙일 수 있어요.
-- 검사가 끝나면 결과가 `quality-ci`라는 보고서 파일로 저장돼요.
+- `package.json`의 `typecheck`, `lint`, `test`, `build`, `check:schemas`를 이 순서로 돌려요. 없는 스크립트는 건너뛰어서, 처음부터 다 갖추지 않아도 붙일 수 있어요.
+- 결과는 `quality-ci` 아티팩트(C5 형식 JSON)로 남아요. 긴 로그를 뒤지지 않아도 어떤 검사가 실패했는지 파일로 볼 수 있어요.
+- Node 버전은 `with: { node-version: "20" }`, 하위 폴더의 패키지는 `with: { working-directory: apps/web }`으로 바꿔요. 기본은 Node 22와 저장소 루트예요.
 
-> [!IMPORTANT]
-> 지금은 pnpm을 쓰는 저장소만 지원해요. `pnpm-lock.yaml`이 있어야 해요.
-
-<details>
-<summary>PR마다 미리보기 주소 받기, main은 운영 배포 (Vercel)</summary>
+## 미리보기와 운영 배포 (deploy.yml)
 
 저장소에 `.github/workflows/deploy.yml`을 만들어요.
 
@@ -68,20 +62,23 @@ jobs:
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
 ```
 
-필요한 비밀값 세 개는 이렇게 얻어요.
+비밀값 세 개를 저장소에 넣어요.
 
-1. 프로젝트 폴더에서 `npx vercel link`를 하면 `.vercel/project.json`에 `orgId`와 `projectId`가 생겨요. 각각 `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID`로 넣어요.
-2. Vercel 계정 설정의 Tokens에서 토큰을 만들어 `VERCEL_TOKEN`으로 넣어요.
-3. Vercel이 GitHub에서 따로 배포하지 않게 `vercel.json`에 `{ "git": { "deploymentEnabled": false } }`를 적어요.
+1. 프로젝트 폴더에서 `npx vercel link`를 실행하면 `.vercel/project.json`이 생겨요. 그 안의 `orgId`와 `projectId`를 넣어요.
 
-PR을 올리면 미리보기 주소가 PR 댓글로 달리고, `quality-deploy` 보고서에 `previewUrl`로 남아요. main에 합치면 운영 주소로 배포돼요. 다른 사람의 포크에서 온 PR은 비밀값을 받을 수 없어서 건너뛰어요.
+   ```sh
+   gh secret set VERCEL_ORG_ID --body "<orgId>"
+   gh secret set VERCEL_PROJECT_ID --body "<projectId>"
+   ```
 
-</details>
+2. Vercel 계정 설정의 Tokens에서 토큰을 만들고 `gh secret set VERCEL_TOKEN`을 실행해 붙여 넣어요.
+3. Vercel이 GitHub 연동으로 한 번 더 배포하지 않게 `vercel.json`에 `{ "git": { "deploymentEnabled": false } }`를 적어요.
 
-<details>
-<summary>npm 패키지 배포 (Changesets)</summary>
+PR을 올리면 미리보기 주소가 PR 댓글로 달리고, `quality-deploy` 아티팩트에 `previewUrl`로 남아요. main에 합치면 운영 주소로 배포돼요. 포크에서 온 PR은 비밀값을 받을 수 없어서 배포를 건너뛰어요.
 
-`.github/workflows/release.yml`을 만들고, npm에서 배포할 수 있는 토큰을 `NPM_TOKEN` 비밀값으로 넣어요.
+## npm 배포 (publish.yml)
+
+[Changesets](https://github.com/changesets/changesets)를 쓰는 저장소용이에요(`pnpm add -D @changesets/cli && pnpm changeset init`). `.github/workflows/release.yml`을 만들어요.
 
 ```yaml
 name: release
@@ -99,14 +96,22 @@ jobs:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 ```
 
-main에 변경 기록(changeset)이 있으면 버전을 올리는 PR을 만들고, npm에 아직 없는 버전이 main에 있으면 provenance를 붙여 배포해요. 버전 PR을 만들려면 저장소 설정의 Actions에서 "Allow GitHub Actions to create and approve pull requests"를 켜야 해요.
+- npm에서 배포 권한이 있는 토큰을 만들어 `gh secret set NPM_TOKEN`으로 넣어요. CI에서 쓰니 2단계 인증을 건너뛰는 토큰이어야 해요.
+- main에 아직 반영하지 않은 changeset이 있으면 버전을 올리는 PR을 만들어요. 이 PR을 만들려면 저장소 Settings > Actions > General에서 "Allow GitHub Actions to create and approve pull requests"를 켜요.
+- main의 버전이 npm에 아직 없으면 그 버전을 배포해요. provenance가 붙어서 npm 페이지에 어느 커밋과 워크플로에서 만들었는지 표시돼요.
+- 버전 올리기와 배포 명령은 `version-script`, `publish-script`로 바꿀 수 있어요. 기본은 `pnpm exec changeset version`, `pnpm exec changeset publish`예요.
 
-</details>
+## 버전 고르기
+
+- **`@v0`**: v0 안에서 가장 최근 고정 태그를 따라가요. 지금은 v0.2.0과 같아요. 보통은 이걸 써요.
+- **`@v0.2.0`**: 언제나 같은 코드예요. 워크플로가 바뀌는 게 싫을 때 써요. v0.1.0에는 `ci.yml`만 있어요.
+
+태그를 언제, 어떻게 옮기는지는 [RELEASING.md](./RELEASING.md)에 있어요.
 
 <details>
-<summary>의존성 업데이트를 공용 설정으로 받기 (Renovate)</summary>
+<summary>의존성 업데이트 공용 설정 (Renovate)</summary>
 
-[Renovate](https://github.com/apps/renovate) 앱을 설치하고, 저장소에 `renovate.json`을 이렇게 만들어요.
+[Renovate](https://github.com/apps/renovate) 앱을 설치하고 저장소에 `renovate.json`을 만들어요.
 
 ```json
 {
@@ -115,78 +120,33 @@ main에 변경 기록(changeset)이 있으면 버전을 올리는 PR을 만들�
 }
 ```
 
-매주 월요일 오전 9시 전(한국 시간)에 업데이트 제안이 와요. Bumpist 제품군 패키지는 한 묶음으로, 언제든 바로 와요.
-
-이 공용 설정은 태그가 아니라 이 저장소의 main에서 바로 읽혀요. 그래서 설정을 바꾸면 쓰는 모든 저장소에 곧바로 적용돼요.
+- 업데이트 제안은 매주 월요일 오전 9시 전(한국 시간)에 와요.
+- `@bumpist/*`, `bumpist-code`, `claude-distill`은 한 묶음으로, 요일과 상관없이 와요.
+- 이 설정은 태그가 아니라 이 저장소의 main에서 읽혀요. 여기를 고치면 쓰는 저장소 모두에 바로 적용돼요.
 
 </details>
 
 <details>
-<summary>다섯 저장소를 한 번에 받아 함께 고치기 (제품군 개발자용)</summary>
+<summary>Bumpist 저장소 다섯 개를 한 폴더에서 고치기</summary>
 
 ```bash
-bash scripts/dev-workspace.sh ~/code/bumpist
+git clone https://github.com/parksubeom/bumpist-ship.git
+bash bumpist-ship/scripts/dev-workspace.sh ~/code/bumpist
 cd ~/code/bumpist && pnpm install
 ```
 
-다섯 저장소를 나란히 받고, 서로의 패키지를 연결해요. 배포하기 전에 다른 저장소에서 바로 써 볼 수 있어요. Windows에서는 Git Bash로 실행해요.
+bumpist-design, bumpist-agents, bumpist-code, bumpist-ship, claude-distill을 나란히 받고, 하나의 pnpm 작업 공간으로 묶어요. npm에 배포하기 전에 다른 저장소의 바뀐 패키지를 바로 써 볼 수 있어요. Windows에서는 Git Bash로 실행해요.
 
 </details>
 
-## 어떻게 동작하나요
+## 아직 없는 것
 
-1. PR이 올라오면 설치, 타입 검사, 코드 검사, 테스트, 빌드, 형식 검사를 차례로 돌려요.
-2. 결과를 하나의 품질 보고서로 모아요.
-3. 모두 통과하면 합칠 수 있고, 실패하면 실패한 항목만 고치면 돼요.
-
-`deploy.yml`을 함께 붙이면 PR마다 미리보기 주소가 생기고, 그 주소도 같은 보고서에 담겨요. 화면·접근성·성능 검사는 v0.5에 들어와요.
+- 미리보기 주소에서 화면, 접근성, 성능을 자동으로 점검하는 검사
+- CI 안에서 데이터베이스 권한을 확인하는 검사
+- GitHub Actions가 아닌 CI(GitLab, Jenkins)와 npm·yarn 저장소 지원
 
 <details>
-<summary>같은 흐름을 그림으로 보기</summary>
-
-```mermaid
-flowchart LR
-  pr(["코드 올림<br/>(PR)"]) --> ci["자동 검사<br/>설치 · 타입 · 코드 검사<br/>테스트 · 빌드 · 형식"]
-  ci --> report["품질 보고서"]
-  report --> merge{"모두 통과?"}
-  merge -- "예" --> ok(["합치기 가능"])
-  merge -- "아니오" --> fix(["실패 항목만 고치기"])
-  pr --> deploy["미리보기 배포"]
-  deploy --> report
-  deploy -.-> qa["화면 · 접근성 · 성능 검사<br/>(v0.5)"]
-  qa -.-> report
-```
-
-점선은 다음 단계에서 들어올 검사예요.
-
-</details>
-
-## 버전 고르기
-
-- **`@v0`**: v0 안에서 검사 방식이 바뀌면 자동으로 따라가요. 보통은 이걸 쓰면 돼요.
-- **`@v0.1.0`**: 언제나 같은 검사를 받아요. 검사가 바뀌는 게 싫을 때 써요.
-
-태그를 언제 어떻게 옮기는지는 [RELEASING.md](./RELEASING.md)에 있어요.
-
-## 이런 경우엔 안 맞아요
-
-- GitHub Actions가 아닌 곳(GitLab, Jenkins 등)에서 써요.
-- npm이나 yarn만 쓰는 저장소예요.
-- 저장소마다 검사를 크게 다르게 하고 싶어요.
-
-<details>
-<summary>버전별로 들어오는 것</summary>
-
-| 시점 | 들어오는 것 |
-| --- | --- |
-| **지금 (v0)** | 기본 자동 검사, 품질 보고서 형식(C5), Renovate 공용 설정, 로컬 작업 공간 스크립트, Vercel 미리보기·운영 배포, npm 패키지 배포 |
-| v0.1 (2주차부터 6주차) | 데이터베이스 검사(다른 사용자의 데이터에 접근할 수 없는지 확인) |
-| v0.5 (7주차부터 12주차) | 미리보기 화면 자동 점검(동작·접근성·성능), AI 화면 품질 평가, AI 코드 리뷰, 운영 키트 |
-
-</details>
-
-<details>
-<summary>다른 도구가 읽는 파일 형식</summary>
+<summary>다른 도구와 주고받는 파일 형식</summary>
 
 - C5 품질 보고서: 검사 항목별 결과, 실패한 규칙 번호, 미리보기 주소 ([스키마](https://parksubeom.github.io/bumpist-ship/schemas/quality/v0.json))
 
@@ -194,15 +154,15 @@ flowchart LR
 
 ## Bumpist 저장소
 
-하나만 골라 써도 되고, 함께 쓰면 서로 파일을 주고받아요.
+따로 써도 되고, 함께 쓰면 위의 파일 형식으로 서로 이어져요.
 
-| 저장소 | 하는 일 |
+| 저장소 | 들어 있는 것 |
 | --- | --- |
-| [bumpist-design](https://github.com/parksubeom/bumpist-design) | 색만 바꾸면 되는 디자인 시스템 |
-| [bumpist-agents](https://github.com/parksubeom/bumpist-agents) | 아이디어에서 미리보기까지 가는 작업 순서 |
-| [bumpist-code](https://github.com/parksubeom/bumpist-code) | AI가 같은 방식으로 코드를 쓰게 하는 룰북 |
-| **bumpist-ship (지금 보는 곳)** | 파일 하나로 붙이는 자동 검사 |
-| [claude-distill](https://github.com/parksubeom/claude-distill) | Claude가 배운 것을 자동으로 기록 |
+| [bumpist-code](https://github.com/parksubeom/bumpist-code) | Claude Code가 작업 전에 읽는 프론트엔드 규칙과 스킬 (Vue, React, Next.js) |
+| [bumpist-design](https://github.com/parksubeom/bumpist-design) | 디자인 토큰과 React 부품 (`@bumpist/tokens`, `@bumpist/ui`) |
+| [bumpist-agents](https://github.com/parksubeom/bumpist-agents) | 아이디어를 Next.js 서비스로 만드는 Claude Code 플러그인 |
+| **bumpist-ship** (여기) | GitHub Actions 재사용 워크플로: 검사, Vercel 배포, npm 배포 |
+| [claude-distill](https://github.com/parksubeom/claude-distill) | Claude Code 세션에서 알게 된 것과 함정을 기록하는 훅 |
 
 ## 라이선스
 
