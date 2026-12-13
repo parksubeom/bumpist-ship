@@ -1,0 +1,80 @@
+name: publish (reusable)
+# Publishes npm packages with Changesets and npm provenance (ADR-008).
+# Changesets on main → a version PR. Package versions on main that npm doesn't have yet → published.
+# Called by any repository:
+#   on:
+#     push:
+#       branches: [main]
+#   permissions:
+#     contents: write
+#     pull-requests: write
+#     id-token: write
+#   jobs:
+#     publish:
+#       uses: parksubeom/bumpist-ship/.github/workflows/publish.yml@v0
+#       secrets:
+#         NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+on:
+  workflow_call:
+    inputs:
+      node-version:
+        type: string
+        default: "22"
+      version-script:
+        description: Updates versions and changelogs from the changesets
+        type: string
+        default: pnpm exec changeset version
+      publish-script:
+        description: Builds and publishes the packages
+        type: string
+        default: pnpm exec changeset publish
+    secrets:
+      NPM_TOKEN:
+        required: true
+    outputs:
+      published:
+        description: '"true" when packages were published'
+        value: ${{ jobs.publish.outputs.published }}
+      published-packages:
+        description: 'JSON list of published packages, e.g. [{"name":"@bumpist/ui","version":"0.1.0"}]'
+        value: ${{ jobs.publish.outputs.published-packages }}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
+      published-packages: ${{ steps.changesets.outputs.published-packages }}
+    steps:
+      - name: Check secrets
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NPM_TOKEN" ]; then
+            echo "::error::Secret NPM_TOKEN is missing. Create an npm access token that can publish these packages, then add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Authenticate to npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > "$HOME/.npmrc"
+      - id: changesets
+        uses: changesets/action@v2
+        with:
+          version-script: ${{ inputs.version-script }}
+          publish-script: ${{ inputs.publish-script }}
+          commit-message: "chore(release): 패키지 버전 올리기"
+          pr-title: "chore(release): 패키지 버전 올리기"
+        env:
+          NPM_CONFIG_PROVENANCE: "true"
