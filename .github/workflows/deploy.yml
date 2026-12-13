@@ -134,7 +134,7 @@ jobs:
             "checks": []
           }
           JSON
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.environment == 'preview'
         with:
           name: quality-deploy
