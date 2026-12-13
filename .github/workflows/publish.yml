@@ -1,6 +1,9 @@
 name: publish (reusable)
 # Publishes npm packages with Changesets and npm provenance (ADR-008).
 # Changesets on main → a version PR. Package versions on main that npm doesn't have yet → published.
+# Signs in to npm with trusted publishing (OIDC), so no npm token is needed.
+# On npmjs.com, give each package a trusted publisher that names the CALLING repository and
+# workflow file (for example release.yml), not this file. npm checks the calling workflow.
 # Called by any repository:
 #   on:
 #     push:
@@ -12,6 +15,7 @@ name: publish (reusable)
 #   jobs:
 #     publish:
 #       uses: parksubeom/bumpist-ship/.github/workflows/publish.yml@v0
+# A package that is not on npm yet cannot have a trusted publisher. For that first publish only, add:
 #       secrets:
 #         NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 on:
@@ -30,7 +34,8 @@ on:
         default: pnpm exec changeset publish
     secrets:
       NPM_TOKEN:
-        required: true
+        description: Only for a package's first publish, before it has a trusted publisher. The token must bypass two-factor authentication.
+        required: false
     outputs:
       published:
         description: '"true" when packages were published'
@@ -50,25 +55,27 @@ jobs:
       published: ${{ steps.changesets.outputs.published }}
       published-packages: ${{ steps.changesets.outputs.published-packages }}
     steps:
-      - name: Check secrets
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [ -z "$NPM_TOKEN" ]; then
-            echo "::error::Secret NPM_TOKEN is missing. Create an npm access token that can publish these packages, then add it under Settings > Secrets and variables > Actions."
-            exit 1
-          fi
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
+      # Trusted publishing needs npm 11.5.1 or later, and Node 22 comes with npm 10.
+      # pnpm 9 and 10 hand the publish to this npm. Not npm 12: it rejects the --no-git-checks flag that pnpm passes on.
+      - name: Use npm 11
+        run: |
+          npm install -g npm@11
+          npm --version
       - run: pnpm install --frozen-lockfile
-      - name: Authenticate to npm
+      - name: Use the npm token for a first publish
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > "$HOME/.npmrc"
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=$NPM_TOKEN" > "$HOME/.npmrc"
+            echo "::notice::NPM_TOKEN is set. npm still tries trusted publishing first and uses the token only if that fails. Remove the secret once every package has a trusted publisher."
+          fi
       - id: changesets
         uses: changesets/action@v2
         with:

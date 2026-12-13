@@ -84,9 +84,9 @@ jobs:
               exit 1
             fi
           done
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
           cache: pnpm
@@ -134,7 +134,7 @@ jobs:
             "checks": []
           }
           JSON
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: inputs.environment == 'preview'
         with:
           name: quality-deploy
