@@ -15,7 +15,9 @@ name: publish (reusable)
 #   jobs:
 #     publish:
 #       uses: parksubeom/bumpist-ship/.github/workflows/publish.yml@v0
-# A package that is not on npm yet cannot have a trusted publisher. For that first publish only, add:
+# A package that is not on npm yet cannot have a trusted publisher. Publish its first version by hand with 2FA,
+# or, for that first publish only, pass a token that bypasses 2FA (npm plans to stop direct publishing with
+# these tokens in January 2027):
 #       secrets:
 #         NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
 on:
@@ -34,7 +36,7 @@ on:
         default: pnpm exec changeset publish
     secrets:
       NPM_TOKEN:
-        description: Only for a package's first publish, before it has a trusted publisher. The token must bypass two-factor authentication.
+        description: Only for a package's first publish, before it has a trusted publisher. The token must bypass two-factor authentication; npm plans to stop direct publishing with such tokens in January 2027.
         required: false
     outputs:
       published:
